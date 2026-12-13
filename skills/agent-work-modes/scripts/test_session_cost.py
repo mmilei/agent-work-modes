@@ -1,6 +1,7 @@
 """Offline command-boundary checks: python skills/agent-work-modes/scripts/test_session_cost.py."""
 import contextlib
 import io
+import re
 import runpy
 import subprocess
 import sys
@@ -102,4 +103,74 @@ with tempfile.TemporaryDirectory() as home:
     assert w1["title"] == "Worker title" and w1["flags"] == "BASE PEAK MODEL"
     assert w2["flags"] == "BASE PEAK", "a build/test command lifts the MODEL flag"
     assert "per worker" in output.getvalue() and "Worker title" in output.getvalue()
+
+
+# --roles, --window, compactions, lookups and the Antigravity cache, all from synthetic files
+def worker(title, *entries, start="2026-11-02T10:00:00Z"):
+    return [{"type": "custom-title", "customTitle": title},
+            {"type": "user", "timestamp": start, "message": {"content": "go"}}, *entries]
+
+
+def tool(mid, name, **arguments):
+    e = call(mid, 1000, 0, "2026-11-02T10:00:01Z")
+    e["message"]["content"] = [{"type": "tool_use", "name": name, "id": mid, "input": arguments}]
+    return e
+
+
+with tempfile.TemporaryDirectory() as home:
+    folder = Path(home, ".claude", "projects", "repo")
+    folder.mkdir(parents=True)
+    sessions = {
+        "fix1": worker("Fix · long header: double sound", tool("a", "ToolSearch", query="x"), tool("a", "ToolSearch", query="x"),
+                       tool("b", "Read", file_path="C:/r/AGENTS.md"), tool("c", "Bash", command="cat docs/RULES.md"),
+                       tool("d", "Read", file_path="C:/r/main.py"), {"type": "system", "subtype": "compact_boundary"},
+                       {"type": "user", "isCompactSummary": True, "message": {"content": "summary"}}),
+        "fix2": worker("Fix · Long header · v2", tool("a", "Bash", command="ls")),
+        "review": worker("Review · long header online (re-check)", tool("a", "Bash", command="ls")),
+        "other": worker("Fix · menu v3", tool("a", "Bash", command="ls")),
+        "menu": worker("Review · menu", tool("a", "Bash", command="ls")),
+        "captain": worker("no role here", tool("a", "Bash", command="ls")),
+        "late": worker("Fix · long header v4", tool("a", "Bash", command="ls"), start="2026-11-02T12:00:00Z")}
+    for name, lines in sessions.items():
+        Path(folder, f"{name}.jsonl").write_text("\n".join(json.dumps(x) for x in lines), encoding="utf-8")
+    saved, agy = Path(home, "ccusage.json"), Path(home, "agy.json")
+    saved.write_text(json.dumps({"session": [{"period": p, "totalCost": c, "totalTokens": 1, "modelsUsed": ["claude-x"]}
+                                             for p, c in zip(sessions, (1.0, 3.0, 5.0, 1.0, 1.0, 100.0, 50.0))]}))
+    ms = 1793613600000  # 2026-11-02T10:00:00Z
+    one, two = [ms, 0, 1, 25000, 0, 0, 9, 0, "k1", 1, 4, 2, []], [ms + 9000, 2, 1, 1000, 160000, 500, 9, 0, "k2", 1, 4, 2, []]
+    cache = {"version": 1, "strings": ["gemini-x", "s", ""], "databases": {
+        "C:\\agy\\conv-1.db": {"f": "", "c": [one, two, [ms - 5000, *one[1:]], one, two, two]},  # repeats of two calls
+        "/agy/old.db": {"f": "", "c": [[ms - 10 * 86400000, *one[1:]]]}, "/agy/broken.db": {"f": "", "n": True}}}
+
+    def report(*extra):
+        output, errors = io.StringIO(), io.StringIO()
+        output.reconfigure = lambda **kw: None
+        with patch.object(sys, "argv", [SCRIPT, "--since", "20261101", "--json", str(saved), "--workers", "--roles", "--out", home,
+                                        "--window", "2026-11-02T10:00", "2026-11-02T10:00", "--agy-cache", str(agy), *extra]), \
+             patch.object(Path, "home", return_value=Path(home)), contextlib.redirect_stdout(output), \
+             contextlib.redirect_stderr(errors):
+            runpy.run_path(SCRIPT, run_name="__main__")
+        return output.getvalue(), errors.getvalue(), json.loads(Path(home, "sessions.json").read_text(encoding="utf-8"))
+
+    text, errors, data = report()
+    assert not errors and data["antigravity"] == [], "a missing Antigravity cache is not an error"
+    rows = {r["session"]: r for r in data["sessions"]}
+    assert "late" not in rows and len(rows) == 6, "--window includes its last minute and drops later sessions"
+    assert (rows["fix1"]["compactions"], rows["fix1"]["lookups"]) == (1, 2), "one compaction; a repeated block counts once"
+    assert (rows["fix2"]["compactions"], rows["fix2"]["lookups"]) == (0, 0)
+    roles = text.split("per role (medians)")[1]
+    assert re.search(r"Fix +3 sessions +US\$ +5\.00 +median US\$ +1\.00", roles)
+    assert "total US$ 11.00 in 5 sessions" in roles, "sessions without a role stay out"
+    assert re.search(r"long header +3 sessions +US\$ +9\.00 +rounds 2 +Fix 2, Review 1", roles), "chain grouped by feature"
+    assert re.search(r"menu +2 sessions +US\$ +2\.00 +rounds 3 ", roles), "the version suffix sets the rounds"
+    agy.write_text(json.dumps(cache), encoding="utf-8")
+    text, errors, data = report("--context-files", r"RULES\.md")
+    assert {r["session"]: r["lookups"] for r in data["sessions"]}["fix1"] == 2, "ToolSearch plus the custom file"
+    (row,) = data["antigravity"]
+    assert (row["session"], row["calls"], row["ctx_base"], row["ctx_peak"]) == ("conv-1", 2, 25000, 161500), "dedupe by key"
+    assert row["models"] == "gemini-x" and row["flags"] == "PEAK" and row["utc"] == "2026-11-02T10:00:00Z" and "per Antigravity session" in text
+    for broken in ('{"version": 2}', '{"version": 1, "databases": {"a": {"c": [[1]]}}}', "[]", "{"):
+        agy.write_text(broken, encoding="utf-8")
+        _, errors, data = report()
+        assert "Antigravity cache skipped" in errors and data["antigravity"] == [], "an unknown format never stops the report"
 print("ok")

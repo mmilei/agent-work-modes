@@ -2,6 +2,8 @@
 
     python session-cost.py [--since YYYYMMDD] [--project <text>] [--json <ccusage session --json output>] [--out DIR]
 
+--workers adds a table with one row per session (calls, startup/average/peak context, title) and a FLAGS column:
+BASE (startup context over 40k), LONG (over 60 calls), PEAK (peak over 150k), MODEL (opus/fable doing mostly git).
 --out writes DIR/sessions.json, every KPI per session (mode, tokens by kind, cost, startup and peak context, cache
 rewrites, agent calls, project, start time), to keep for later reports. No model call, no network beyond ccusage.
 The live Usage & Spend dashboard lives in loop-status.py.
@@ -22,6 +24,7 @@ Prompt-based grouping is heuristic; use session IDs and the run's usage log for 
 """
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +33,8 @@ from datetime import date, datetime
 from pathlib import Path
 
 CCUSAGE = "ccusage@20.0.37"  # pinned release
+BUILD = re.compile(r"godot|dotnet|pytest|npm|make\b|gate|\.ps1|\.sh\b|python", re.I)  # a build/test command
+BASE_MAX, CALLS_MAX, PEAK_MAX = 40000, 60, 150000  # per-worker ceilings behind the FLAGS column
 
 
 
@@ -37,6 +42,7 @@ def first_prompt_and_tools(f):
     """First prompt, Agent calls, start time, context per model call (startup, peak, cache rewrites), work mode."""
     prompt, agents, start, ctx, rewrites, seen, last = "", 0, "", [], 0, set(), None
     headless, tools, processed, written = False, set(), 0, 0
+    title, shell = "", [0, 0, 0]  # T3 title; Bash commands: all, with git, build/test
     for line in f.open(encoding="utf-8", errors="replace"):
         try:
             e = json.loads(line)
@@ -52,10 +58,18 @@ def first_prompt_and_tools(f):
             words = " ".join(words.split())
             if words and not words.startswith("<"):
                 prompt = words
+        if e.get("type") == "custom-title":
+            title = e.get("customTitle") or title  # renamed sessions log it again: the last one wins
         if e.get("type") == "assistant":
             used = [c.get("name") for c in msg.get("content") or [] if isinstance(c, dict) and c.get("type") == "tool_use"]
             agents += sum(1 for n in used if n in ("Agent", "Task"))
             tools.update(used)
+            for c in msg.get("content") or []:
+                if isinstance(c, dict) and c.get("name") in ("Bash", "PowerShell"):
+                    cmd = (c.get("input") or {}).get("command") or ""
+                    shell[0] += 1
+                    shell[1] += bool(re.search(r"\bgit\b", cmd))
+                    shell[2] += bool(BUILD.search(cmd))
             u, key = msg.get("usage"), (msg.get("id"), e.get("requestId"))
             if u and key not in seen:  # one model call is logged once per content block
                 seen.add(key)
@@ -72,10 +86,18 @@ def first_prompt_and_tools(f):
                 last = now or last
     prompt = " ".join(prompt.split())
     return (prompt[:70], agents, start, (ctx[0] if ctx else 0), max(ctx, default=0), rewrites,
-            mode(prompt, headless, tools), processed, written)
+            mode(prompt, headless, tools), processed, written, len(ctx), sum(ctx) // max(len(ctx), 1), title, shell)
 
 
 REPLY_PROMPT_START = "You answer the chat of a running agent loop"  # loop-status.py --reply
+
+
+def flags(base, calls, peak, models, shell):
+    """Ceilings a worker should stay under; shell = (Bash commands, with git, build/test)."""
+    out = [name for name, hit in (("BASE", base > BASE_MAX), ("LONG", calls > CALLS_MAX), ("PEAK", peak > PEAK_MAX)) if hit]
+    if re.search("opus|fable", models) and shell[0] and shell[1] > 0.8 * shell[0] and not shell[2]:
+        out.append("MODEL")  # a top model spent on git work
+    return " ".join(out)
 
 
 def mode(prompt, headless, tools):
@@ -96,6 +118,7 @@ def main():
     ap.add_argument("--since", default=date.today().strftime("%Y%m%d"))
     ap.add_argument("--project", default="", help="only transcripts whose project folder contains this text")
     ap.add_argument("--json", help="saved output of `ccusage session --json`, instead of running it")
+    ap.add_argument("--workers", action="store_true", help="table with calls, context and ceiling flags per session")
     ap.add_argument("--out", help="folder for sessions.json (every KPI per session)")
     args = ap.parse_args()
     try:
@@ -124,16 +147,20 @@ def main():
         f = files.get(s["period"])
         if not f or args.project not in f.parent.name:
             continue
-        prompt, agents, start, ctx_start, ctx_peak, rewrites, how, processed, written = first_prompt_and_tools(f)
+        prompt, agents, start, ctx_start, ctx_peak, rewrites, how, processed, written, calls, ctx_avg, title, shell = \
+            first_prompt_and_tools(f)
+        models = "+".join(m.replace("claude-", "") for m in s["modelsUsed"])
         sub = f.with_suffix("") / "subagents"
         rows.append({"start": start[:16].replace("T", " "), "prompt": prompt, "id": s["period"][:8], "cost": s["totalCost"],
-                     "tokens": s["totalTokens"], "models": "+".join(m.replace("claude-", "") for m in s["modelsUsed"]),
+                     "tokens": s["totalTokens"], "models": models,
                      "agents": agents, "subagent_files": len(list(sub.glob("*.jsonl"))) if sub.exists() else 0,
                      "ctx": f"{ctx_start // 1000}k>{ctx_peak // 1000}k", "rewrites": rewrites,
                      "mode": how, "processed": processed, "written": written, "project": f.parent.name,
                      "session": s["period"], "ctx_start": ctx_start, "ctx_peak": ctx_peak, "utc": start,
                      "input": s.get("inputTokens", 0), "output": s.get("outputTokens", 0),
-                     "cache_write": s.get("cacheCreationTokens", 0), "cache_read": s.get("cacheReadTokens", 0)})
+                     "cache_write": s.get("cacheCreationTokens", 0), "cache_read": s.get("cacheReadTokens", 0),
+                     "calls": calls, "ctx_base": ctx_start, "ctx_avg": ctx_avg, "title": title,
+                     "flags": flags(ctx_start, calls, ctx_peak, models, shell)})
 
     same = defaultdict(list)
     for r in rows:
@@ -171,6 +198,13 @@ def main():
         print(f"  {name:<26} {m['sessions']:4d} sessions  US$ {m['cost']:8.2f}  {m['cost'] / total:4.0%}  processed/output {ratio:6.0f}")
     steer = modes["steering a loop"]["cost"] if "steering a loop" in modes else 0
     print(f"  steering share of the spend: {steer / total:.0%}")
+
+    if args.workers:
+        print("\nper worker (UTC, calls, context: startup / average / peak)")
+        for r in rows:
+            print(f"  {r['start'][5:]}  {r['models']:<18} US$ {r['cost']:7.2f}  {r['tokens'] / 1e6:6.1f} M tok  "
+                  f"calls {r['calls']:4d}  base {r['ctx_base'] // 1000:4d}k  avg {r['ctx_avg'] // 1000:4d}k  "
+                  f"peak {r['ctx_peak'] // 1000:4d}k  {r['flags']:<18} {r['title'][:40]}")
 
     if args.out:
         out = Path(args.out)

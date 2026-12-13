@@ -72,4 +72,33 @@ with tempfile.TemporaryDirectory() as home:
         runpy.run_path(SCRIPT, run_name="__main__")
     assert "ctx 40k>61k" in output.getvalue(), "startup and peak context per session, empty entries skipped"
     assert "rewrites 1" in output.getvalue(), "count a full cache rewrite after a pause, not the first write"
+# --workers: calls, base/avg/peak, title and the ceiling flags, from a synthetic worker that only runs git
+def bash(mid, read, cmd):
+    e = call(mid, read, 0, "2026-11-02T10:00:00Z")
+    e["message"]["content"] = [{"type": "tool_use", "name": "Bash", "id": mid, "input": {"command": cmd}}]
+    return e
+
+
+with tempfile.TemporaryDirectory() as home:
+    folder = Path(home, ".claude", "projects", "repo")
+    folder.mkdir(parents=True)
+    lines = [{"type": "custom-title", "customTitle": "first"}, {"type": "custom-title", "customTitle": "Worker title"},
+             bash("a", 50000, "git status"), bash("a", 50000, "git status"), bash("b", 100000, "git log"),
+             bash("c", 200000, "git commit -m x")]
+    Path(folder, "w1.jsonl").write_text("\n".join(json.dumps(x) for x in lines), encoding="utf-8")
+    lines.append(bash("d", 210000, "pytest -q"))  # one build command: the model is not only doing git
+    Path(folder, "w2.jsonl").write_text("\n".join(json.dumps(x) for x in lines), encoding="utf-8")
+    saved = Path(home, "ccusage.json")
+    saved.write_text(json.dumps({"session": [{"period": p, "totalCost": 2.0, "totalTokens": 1, "modelsUsed": ["claude-opus-5"]}
+                                             for p in ("w1", "w2")]}))
+    output = io.StringIO()
+    output.reconfigure = lambda **kw: None
+    with patch.object(sys, "argv", [SCRIPT, "--since", "20261101", "--json", str(saved), "--workers", "--out", home]),          patch.object(Path, "home", return_value=Path(home)), contextlib.redirect_stdout(output):
+        runpy.run_path(SCRIPT, run_name="__main__")
+    rows = {r["session"]: r for r in json.loads(Path(home, "sessions.json").read_text(encoding="utf-8"))["sessions"]}
+    w1, w2 = rows["w1"], rows["w2"]
+    assert (w1["calls"], w1["ctx_base"], w1["ctx_peak"], w1["ctx_avg"]) == (3, 50005, 200005, 116671), "dedupe by message id"
+    assert w1["title"] == "Worker title" and w1["flags"] == "BASE PICO MODELO"
+    assert w2["flags"] == "BASE PICO", "a build/test command lifts the MODELO flag"
+    assert "per worker" in output.getvalue() and "Worker title" in output.getvalue()
 print("ok")

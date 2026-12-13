@@ -93,12 +93,13 @@ with tempfile.TemporaryDirectory() as home:
                                              for p in ("w1", "w2")]}))
     output = io.StringIO()
     output.reconfigure = lambda **kw: None
-    with patch.object(sys, "argv", [SCRIPT, "--since", "20261101", "--json", str(saved), "--workers", "--out", home]),          patch.object(Path, "home", return_value=Path(home)), contextlib.redirect_stdout(output):
+    with patch.object(sys, "argv", [SCRIPT, "--since", "20261101", "--json", str(saved), "--workers", "--out", home]), \
+         patch.object(Path, "home", return_value=Path(home)), contextlib.redirect_stdout(output):
         runpy.run_path(SCRIPT, run_name="__main__")
     rows = {r["session"]: r for r in json.loads(Path(home, "sessions.json").read_text(encoding="utf-8"))["sessions"]}
     w1, w2 = rows["w1"], rows["w2"]
     assert (w1["calls"], w1["ctx_base"], w1["ctx_peak"], w1["ctx_avg"]) == (3, 50005, 200005, 116671), "dedupe by message id"
-    assert w1["title"] == "Worker title" and w1["flags"] == "BASE PICO MODELO"
-    assert w2["flags"] == "BASE PICO", "a build/test command lifts the MODELO flag"
+    assert w1["title"] == "Worker title" and w1["flags"] == "BASE PEAK MODEL"
+    assert w2["flags"] == "BASE PEAK", "a build/test command lifts the MODEL flag"
     assert "per worker" in output.getvalue() and "Worker title" in output.getvalue()
 print("ok")

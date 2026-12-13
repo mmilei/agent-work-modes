@@ -3,7 +3,7 @@
     python session-cost.py [--since YYYYMMDD] [--project <text>] [--json <ccusage session --json output>] [--out DIR]
 
 --workers adds a table with one row per session (calls, startup/average/peak context, title) and a FLAGS column:
-BASE (startup context over 40k), LARGO (over 60 calls), PICO (peak over 150k), MODELO (opus/fable doing mostly git).
+BASE (startup context over 40k), LONG (over 60 calls), PEAK (peak over 150k), MODEL (opus/fable doing mostly git).
 --out writes DIR/sessions.json, every KPI per session (mode, tokens by kind, cost, startup and peak context, cache
 rewrites, agent calls, project, start time), to keep for later reports. No model call, no network beyond ccusage.
 The live Usage & Spend dashboard lives in loop-status.py.
@@ -94,9 +94,9 @@ REPLY_PROMPT_START = "You answer the chat of a running agent loop"  # loop-statu
 
 def flags(base, calls, peak, models, shell):
     """Ceilings a worker should stay under; shell = (Bash commands, with git, build/test)."""
-    out = [name for name, hit in (("BASE", base > BASE_MAX), ("LARGO", calls > CALLS_MAX), ("PICO", peak > PEAK_MAX)) if hit]
+    out = [name for name, hit in (("BASE", base > BASE_MAX), ("LONG", calls > CALLS_MAX), ("PEAK", peak > PEAK_MAX)) if hit]
     if re.search("opus|fable", models) and shell[0] and shell[1] > 0.8 * shell[0] and not shell[2]:
-        out.append("MODELO")  # a top model spent on git work
+        out.append("MODEL")  # a top model spent on git work
     return " ".join(out)
 
 
@@ -147,7 +147,8 @@ def main():
         f = files.get(s["period"])
         if not f or args.project not in f.parent.name:
             continue
-        prompt, agents, start, ctx_start, ctx_peak, rewrites, how, processed, written, calls, ctx_avg, title, shell =             first_prompt_and_tools(f)
+        prompt, agents, start, ctx_start, ctx_peak, rewrites, how, processed, written, calls, ctx_avg, title, shell = \
+            first_prompt_and_tools(f)
         models = "+".join(m.replace("claude-", "") for m in s["modelsUsed"])
         sub = f.with_suffix("") / "subagents"
         rows.append({"start": start[:16].replace("T", " "), "prompt": prompt, "id": s["period"][:8], "cost": s["totalCost"],

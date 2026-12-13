@@ -79,7 +79,7 @@ skills/agent-work-modes/
   scripts/test_stop_gate.py  hermetic test of the gate (python scripts/test_stop_gate.py)
   scripts/fresh-loop.py the fresh-session loop: stops on blocked majority, pass, agreed cap, STOP file or no progress; --lean trims each round's startup context, --measure shows it
   scripts/test_fresh_loop.py hermetic regression checks for the blocked-majority guard and round cap
-  scripts/session-cost.py what each session cost (ccusage + transcripts): loop rounds grouped, subagents counted, startup/peak context and cache rewrites per session (`--out` writes `sessions.json`)
+  scripts/session-cost.py what each session cost (ccusage + transcripts): loop rounds grouped, subagents counted, startup/peak context and cache rewrites per session (`--out` writes `sessions.json`; `--workers` adds calls, average context and ceiling flags per session)
   scripts/test_session_cost.py offline checks for command arguments, dates and usage-tool failures
   scripts/lean.py       the --lean flags shared by fresh-loop.py and the board's replier
   scripts/loop-status.py the unified operational board on `:8765`: Loop & History, Sessions & Graph (Claude, Codex, Hermes), and Usage & Spend (`--reply`, `--snapshot`, `--no-cost`)

@@ -58,7 +58,7 @@ and change only what we need:
 - **No telemetry.** Upstream sends usage analytics unless you turn them off. On our machine we want the agent
   providers' own traffic and nothing else, so in the fork it is off by default and has no destination.
 - **An Agents tab.** When one thread launches several agents, we want to see all of them at once: who is working, who is
-  waiting for us and how many tokens each one used. It is what we missed most from our own board.
+  waiting for us and how many tokens each one used.
 - **Longer idle sessions.** An agent stays alive for an hour between messages instead of two minutes.
 
 It is an unofficial build, not affiliated with T3 Tools. The [fork's README](https://github.com/mmilei/t3code#readme)

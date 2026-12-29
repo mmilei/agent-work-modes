@@ -4,7 +4,7 @@
 Scenarios: one `claude -p` call each with the plugin loaded; the model returns candidate ids and its
 recommendation as JSON. Pass = every `expected` id is a candidate and the recommendation is not `forbidden`.
 Triggers (--triggers): pass = the Skill tool fired (trigger list) or did not (no_trigger list).
-Writes a markdown table to --out; a full run (no --limit) also refreshes the table in README.md between the
+Writes a markdown table to --out; a full run (no --limit) also refreshes the table in REFERENCE.md between the
 evals markers. Stops if the plan's usage limit is hit. Plugin eval (`claude plugin eval`) was not used: it needs case.yaml and publishes to claude.ai.
 """
 import argparse, json, re, subprocess, sys, datetime, pathlib
@@ -72,7 +72,7 @@ def main():
     lines += [f"| {k} | {c} | {'pass' if ok else 'FAIL'} | {d} |" for k, c, ok, d in rows]
     lines.append(f"\n{sum(r[2] for r in rows)}/{len(rows)} passed")
     pathlib.Path(a.out).write_text("\n".join(lines) + "\n", encoding="utf-8")
-    readme = ROOT / "README.md"
+    readme = ROOT / "REFERENCE.md"
     if a.limit is None and START in (text := readme.read_text(encoding="utf-8")):
         head, rest = text.split(START, 1)
         readme.write_text(f"{head}{START}\n" + "\n".join(lines) + f"\n{END}{rest.split(END, 1)[1]}", encoding="utf-8")

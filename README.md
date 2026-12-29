@@ -33,25 +33,13 @@ a skill that asks about your task before it recommends anything.
 
 ## What we moved to
 
-```mermaid
-flowchart LR
-  subgraph before["Before: choose a method"]
-    direction TB
-    A[Task] --> B{Which form?}
-    B --> C[Set up loop, state files, gate, board]
-    C --> D[An agent steers the run]
-  end
-  subgraph after["Now: write a good brief"]
-    direction TB
-    E[Task] --> F[Brief: goal, check, limits]
-    F --> G[One agent, fresh context]
-    G --> H{Touches data, sync or keys?}
-    H -- yes --> I[A second agent reviews]
-    H -- no --> J[Done when the check passes]
-    I --> J
-  end
-  before ~~~ after
-```
+| | Before: choose a method | Now: write a good brief |
+|---|---|---|
+| **Start** | Pick one of the forms for the task | State the goal, the check and the limits |
+| **Setup** | Loop driver, state files, gate, board | None: a fresh session per task |
+| **Who works** | An agent steers, others execute | One agent, start to finish |
+| **Review** | A judge in every round | A second agent, only for data, sync or keys |
+| **Done** | The loop runs out of items | The check passes |
 
 Two things changed:
 
